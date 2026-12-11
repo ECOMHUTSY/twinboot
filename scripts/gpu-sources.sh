@@ -63,13 +63,19 @@ series() {
 # note NAME: what the commit of NAME's prepare step is called, which names the step's files as
 # they are: a working copy prepared by other ones does not match.
 note() {
-    local p=$REPO/gpu/patches/$1 f id LC_ALL=C
+    local p=$REPO/gpu/patches/$1 id
     [ -f "$p/prepare.sh" ] || return 0
-    id=$(for f in "$p"/*; do
-        case $f in *.patch) continue ;; esac
-        if [ -f "$f" ]; then cat "$f" || exit 1; fi
-    done | git hash-object --stdin; exit "${PIPESTATUS[0]}") || return 1
+    id=$(set -o pipefail && prepare_files "$p" | git hash-object --stdin) || return 1
     echo "iDroid: gpu/patches/$1/prepare.sh ($id)"
+}
+# prepare_files P: the contents of the files of directory P that are not patches, in one order
+# everywhere. (A function of its own, and no case in it: the bash of macOS, 3.2, does not read a
+# case inside a command substitution.)
+prepare_files() {
+    local f LC_ALL=C
+    for f in "$1"/*; do
+        if [ -f "$f" ] && [ "${f%.patch}" = "$f" ]; then cat "$f" || return 1; fi
+    done
 }
 # pinned NAME DIR REV: the working copy's series starts after REV as NAME's prepare step leaves it.
 pinned() {
