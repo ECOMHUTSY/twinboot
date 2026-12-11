@@ -63,21 +63,36 @@ series() {
 # note NAME: what the commit of NAME's prepare step is called, which names the step's files as
 # they are: a working copy prepared by other ones does not match.
 note() {
-    local p=$REPO/gpu/patches/$1
+    local p=$REPO/gpu/patches/$1 f id LC_ALL=C
     [ -f "$p/prepare.sh" ] || return 0
-    echo "iDroid: gpu/patches/$1/prepare.sh ($(find "$p" -type f ! -name '*.patch' | LC_ALL=C sort | xargs cat | git hash-object --stdin))"
+    id=$(for f in "$p"/*; do
+        case $f in *.patch) continue ;; esac
+        if [ -f "$f" ]; then cat "$f" || exit 1; fi
+    done | git hash-object --stdin; exit "${PIPESTATUS[0]}") || return 1
+    echo "iDroid: gpu/patches/$1/prepare.sh ($id)"
 }
 # pinned NAME DIR REV: the working copy's series starts after REV as NAME's prepare step leaves it.
 pinned() {
     local base
     base=$(git -C "$2" rev-parse -q --verify refs/idroid/base) || return 1
     if [ -f "$REPO/gpu/patches/$1/prepare.sh" ]; then
+        local want
+        want=$(note "$1") || return 1
         [ "$(git -C "$2" rev-parse "$base^")" = "$3" ] &&
-            [ "$(git -C "$2" log -1 --format=%s "$base")" = "$(note "$1")" ]
+            [ "$(git -C "$2" log -1 --format=%s "$base")" = "$want" ]
     else
         [ "$base" = "$3" ]
     fi
 }
+# linear DIR: HEAD is the series' base or comes after it through commits of one parent each. A
+# patch is a commit of one parent: git format-patch writes none for a merge, whose resolution a
+# save would lose.
+linear() {
+    git -C "$1" merge-base --is-ancestor refs/idroid/base HEAD 2>/dev/null &&
+        [ -z "$(git -C "$1" rev-list --merges refs/idroid/base..HEAD)" ]
+}
+# on_idroid DIR: the branch idroid is checked out, so HEAD is the tip a new apply moves.
+on_idroid() { [ "$(git -C "$1" symbolic-ref -q --short HEAD)" = idroid ]; }
 # clean DIR: nothing in the working copy that no commit holds.
 clean() { [ -z "$(git -C "$1" status --porcelain)" ]; }
 # apply NAME DIR REV: the branch idroid at REV, prepared, with a commit for each patch. Where a
@@ -92,11 +107,13 @@ apply() {
         git -C "$dir" submodule update -q --init --depth 1 || return 1
     fi
     if [ -f "$p/prepare.sh" ]; then
+        local said
+        said=$(note "$name") || return 1
         (cd "$dir" && bash "$p/prepare.sh") > /dev/null || return 1
         git -C "$dir" add -A || return 1
         GIT_AUTHOR_NAME=iDroid GIT_AUTHOR_EMAIL=idroid@localhost \
             GIT_AUTHOR_DATE=2000-01-01T00:00:00Z GIT_COMMITTER_DATE=2000-01-01T00:00:00Z \
-            plain -C "$dir" commit -q --allow-empty -m "$(note "$name")" || return 1
+            plain -C "$dir" commit -q --allow-empty -m "$said" || return 1
     fi
     git -C "$dir" update-ref refs/idroid/base HEAD || return 1
     if ls "$p"/*.patch > /dev/null 2>&1; then
@@ -105,7 +122,17 @@ apply() {
         if ! plain -C "$dir" am -q -3 --keep-cr --committer-date-is-author-date \
             --whitespace=nowarn "$p"/*.patch; then
             echo "$name: a patch of gpu/patches/$name does not apply to ${rev:0:7} (above). In $dir:"
-            echo "  resolve it and git am --continue, until the series is through; then gpu-sources.sh save"
+            if [ -n "$(git -C "$dir" diff --name-only --diff-filter=U)" ]; then
+                echo "  resolve it and git am --continue, until the series is through; then gpu-sources.sh save"
+            else
+                # No three-way merge, so no conflict in the files: the files the patch names as
+                # the ones it was written against are not here (a clone made at this commit has
+                # this commit's alone), or the patch was edited by hand and names none that exist.
+                echo "  git could not merge it three-way: the files it was written against are not in this"
+                echo "  clone (or the patch was edited by hand). git am --abort, then either fetch the commit"
+                echo "  the patches were against (git fetch --depth 1 origin <the pin before>) and run this"
+                echo "  again, or do this in a working copy that had the patches applied before the pin changed"
+            fi
             return 1
         fi
     fi
@@ -133,6 +160,10 @@ while read -r name url rev; do
             status=1
         elif ! pinned "$name" "$dir" "$rev"; then
             echo "$name: $dir is not a working copy of ${rev:0:7} made by gpu-sources.sh: nothing saved"
+            status=1
+        elif ! linear "$dir"; then
+            echo "$name: $dir is not a line of commits after refs/idroid/base (a merge, or HEAD elsewhere):"
+            echo "  nothing saved. Make it one (git rebase refs/idroid/base, keeping a merge's resolution)"
             status=1
         elif ! clean "$dir"; then
             echo "$name: $dir has changes no commit holds: commit them (a patch is a commit), then save"
@@ -196,23 +227,30 @@ while read -r name url rev; do
     if ! git -C "$dir" rev-parse -q --verify refs/idroid/base > /dev/null; then
         # Not a working copy of the series yet (a clone of the pin alone, or one made when the
         # changes were one patch, kept as changes no commit held).
-        if clean "$dir"; then
+        tip=$(git -C "$dir" rev-parse -q --verify refs/heads/idroid || true)
+        if ! clean "$dir"; then
+            echo "$name: $dir has changes no commit holds and is no working copy of the series:"
+            echo "  put them aside (git stash -u) or remove the directory, and run this again"
+            status=1
+        elif [ "$(git -C "$dir" rev-parse HEAD)" != "$rev" ] || { [ -n "$tip" ] && [ "$tip" != "$rev" ]; }; then
+            # Commits of somebody's own, which a new branch idroid at the pin would leave to the reflog.
+            echo "$name: $dir is no working copy of the series, and HEAD or its branch idroid is not at"
+            echo "  ${rev:0:7}: it may hold commits of its own. Keep them elsewhere (git branch NAME), check out"
+            echo "  $rev and delete the branch idroid, or remove the directory, and run this again"
+            status=1
+        else
             if apply "$name" "$dir" "$rev"; then
                 echo "$name: $rev with gpu/patches/$name, in $dir"
             else
                 status=1
             fi
-        else
-            echo "$name: $dir has changes no commit holds and is no working copy of the series:"
-            echo "  put them aside (git stash -u) or remove the directory, and run this again"
-            status=1
         fi
         continue
     fi
     series "$dir" "$tmp/$name"
-    if pinned "$name" "$dir" "$rev" && clean "$dir" && same "$tmp/$name" "$p"; then
+    if pinned "$name" "$dir" "$rev" && linear "$dir" && clean "$dir" && same "$tmp/$name" "$p"; then
         echo "$name: matches gpu/patches/$name"
-    elif clean "$dir" && { [ "$(git -C "$dir" rev-parse HEAD)" = "$(git -C "$dir" rev-parse -q --verify refs/idroid/applied)" ] ||
+    elif clean "$dir" && on_idroid "$dir" && { [ "$(git -C "$dir" rev-parse HEAD)" = "$(git -C "$dir" rev-parse -q --verify refs/idroid/applied)" ] ||
         [ "$(git -C "$dir" rev-parse HEAD)" = "$(git -C "$dir" rev-parse refs/idroid/base)" ]; }; then
         # As the patches left it, and they or the pin are others now, or with no commit past its
         # base (a git am given up): nothing of its own to lose.
@@ -225,6 +263,8 @@ while read -r name url rev; do
         echo "$name: $dir differs from gpu/patches/$name (gpu-sources.sh save writes its commits there):"
         pinned "$name" "$dir" "$rev" || echo "  its series does not start at ${rev:0:7} as prepared"
         clean "$dir" || echo "  it has changes no commit holds"
+        linear "$dir" || echo "  it is not a line of commits after refs/idroid/base (a merge, or HEAD elsewhere)"
+        on_idroid "$dir" || echo "  the branch idroid is not the one checked out"
         diff -q <(cd "$tmp/$name" && ls) <(cd "$p" && ls | grep '\.patch$') > /dev/null ||
             diff <(cd "$tmp/$name" && ls) <(cd "$p" && ls | grep '\.patch$') | sed -n 's/^</  only there:/p; s/^>/  only in gpu\/patches:/p'
         for f in "$tmp/$name"/*.patch; do
