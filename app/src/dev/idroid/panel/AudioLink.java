@@ -22,21 +22,31 @@ final class AudioLink {
     private static final int FORMAT = 0x55414449;  // 'IDAU'
 
     private volatile boolean running = true;
+    private boolean started;
+    private int port = PanelLink.PORT + 1;
     private volatile Socket socket;
     private Thread thread;
 
-    void start() {
+    synchronized void start(int port) {
+        if (!running || started || port <= 0) return;
+        this.port = port;
+        started = true;
         thread = new Thread(this::run, "audio-link");
         thread.start();
     }
 
     void stop() {
-        running = false;
-        Socket s = socket;
+        Socket s;
+        Thread t;
+        synchronized (this) {
+            running = false;
+            s = socket;
+            t = thread;
+        }
         if (s != null) {
             try { s.close(); } catch (IOException ignored) { }
         }
-        thread.interrupt();
+        if (t != null) t.interrupt();
     }
 
     private void run() {
@@ -44,9 +54,12 @@ final class AudioLink {
         while (running) {
             AudioTrack track = null;
             try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress("127.0.0.1", Kernel.panelPort + 1), 1000);  // the port after the panel's
+                s.connect(new InetSocketAddress("127.0.0.1", port), 1000);  // the port after the panel's
                 s.setTcpNoDelay(true);
-                socket = s;
+                synchronized (this) {
+                    if (!running) break;
+                    socket = s;
+                }
                 DataInputStream in = new DataInputStream(s.getInputStream());
                 in.readFully(header);
                 ByteBuffer h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
@@ -107,7 +120,9 @@ final class AudioLink {
             } catch (IOException | RuntimeException e) {
                 // Not running yet, gone, or no way to play this: try again.
             } finally {
-                socket = null;
+                synchronized (this) {
+                    socket = null;
+                }
                 if (track != null) track.release();
             }
             try {

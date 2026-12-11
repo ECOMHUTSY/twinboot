@@ -55,8 +55,9 @@ final class Kernel {
             ++generation;  // a watcher of the last boot's end belongs to that one, not this
         }
         File home = home(c);
-        panelPort = freePorts();
-        savePort(c, panelPort);
+        java.util.List<String> extra = lines(new File(home, "ikernel.args"));
+        Integer override = overridePort(extra);
+        int port = override != null ? override : freePorts();
         HomeReady.forget(c);  // the new system says again when its Home Screen is up
         String ikernel = c.getApplicationInfo().nativeLibraryDir + "/libikernel.so";
         java.util.List<String> cmd = new java.util.ArrayList<>();
@@ -82,11 +83,11 @@ final class Kernel {
             cmd.add("--guest-env");
             cmd.add("CA_DISABLE_ASYNCHRONOUS=1");
         }
-        if (panelPort != PanelLink.PORT) {
+        if (override == null && port != PanelLink.PORT) {
             cmd.add("--panel-port");
-            cmd.add(String.valueOf(panelPort));
+            cmd.add(String.valueOf(port));
         }
-        cmd.addAll(lines(new File(home, "ikernel.args")));
+        cmd.addAll(extra);
         java.util.List<String> program = lines(new File(home, "ikernel.run"));
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
         try {
@@ -95,6 +96,8 @@ final class Kernel {
                     .redirectErrorStream(true)
                     .redirectOutput(new File(home, "ikernel.log"))
                     .start();
+            panelPort = port;
+            savePort(c, port);
             Log.i(TAG, "booted: " + ikernel);
             return State.RUNNING;
         } catch (IOException e) {
@@ -198,6 +201,7 @@ final class Kernel {
      * never takes the old one's last moments for the new one running.
      */
     static synchronized void switchTo(Context c, Device d) {
+        if (process == null) panelPort = savedPort(c);
         killAll();
         process = null;
         // The processes are ending, not ended: until the old system's panel link is gone a
@@ -221,8 +225,10 @@ final class Kernel {
      * power state, 'IDPW', to a client at once (kernel/hostlink.cpp, serve_client).
      */
     private static boolean panelAnswers() {
+        int port = panelPort;
+        if (port <= 0) return false;
         try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress("127.0.0.1", panelPort), 300);
+            s.connect(new InetSocketAddress("127.0.0.1", port), 300);
             s.setSoTimeout(1000);
             byte[] magic = new byte[4];
             new java.io.DataInputStream(s.getInputStream()).readFully(magic);
@@ -231,6 +237,29 @@ final class Kernel {
         } catch (IOException e) {
             return false;
         }
+    }
+
+    /**
+     * Effective `--panel-port` from ikernel.args (last value wins, matching kernel/main.cpp),
+     * or null when absent. Preserves 0 (disabled).
+     */
+    private static Integer overridePort(java.util.List<String> args) {
+        Integer port = null;
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if (!arg.startsWith("-")) break;
+            if ("--panel-port".equals(arg) && i + 1 < args.size()) {
+                try {
+                    int p = Integer.parseInt(args.get(++i));
+                    port = p > 0 && p < 65535 ? p : 0;
+                } catch (NumberFormatException e) {
+                    port = 0;
+                }
+            } else if (i + 1 < args.size()) {
+                i++;  // every ikernel option takes one value
+            }
+        }
+        return port;
     }
 
     /**
@@ -275,7 +304,7 @@ final class Kernel {
         java.util.List<String> saved = lines(portFile(c));
         try {
             int port = saved.isEmpty() ? PanelLink.PORT : Integer.parseInt(saved.get(0));
-            return port > 0 && port < 65535 ? port : PanelLink.PORT;
+            return port >= 0 && port < 65535 ? port : PanelLink.PORT;
         } catch (NumberFormatException e) {
             return PanelLink.PORT;
         }

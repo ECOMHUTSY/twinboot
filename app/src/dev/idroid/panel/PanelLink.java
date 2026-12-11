@@ -50,6 +50,8 @@ final class PanelLink {
     private MotionSensors sensors;
     private final LinkedBlockingQueue<byte[]> outgoing = new LinkedBlockingQueue<>();
     private volatile boolean running = true;
+    private boolean started;
+    private int port = PORT;
     private volatile Socket socket;
     private long touchTime;  // the time the server has for the touches and samples that follow
     private Thread reader, writer;
@@ -59,7 +61,10 @@ final class PanelLink {
         this.context = context;
     }
 
-    void start() {
+    synchronized void start(int port) {
+        if (!running || started || port <= 0) return;
+        this.port = port;
+        started = true;
         sensors = new MotionSensors(context, this);
         reader = new Thread(this::readLoop, "panel-link-in");
         writer = new Thread(this::writeLoop, "panel-link-out");
@@ -68,14 +73,22 @@ final class PanelLink {
     }
 
     void stop() {
-        running = false;
-        Socket s = socket;
+        Socket s;
+        Thread r, w;
+        MotionSensors ms;
+        synchronized (this) {
+            running = false;
+            s = socket;
+            r = reader;
+            w = writer;
+            ms = sensors;
+        }
         if (s != null) {
             try { s.close(); } catch (IOException ignored) { }
         }
-        reader.interrupt();
-        writer.interrupt();
-        sensors.quit();
+        if (r != null) r.interrupt();
+        if (w != null) w.interrupt();
+        if (ms != null) ms.quit();
     }
 
     /**
@@ -136,10 +149,12 @@ final class PanelLink {
         ByteBuffer pixels = null;
         byte[] header = new byte[16];
         while (running) {
+            boolean notified = false;
             try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress("127.0.0.1", Kernel.panelPort), 1000);
+                s.connect(new InetSocketAddress("127.0.0.1", port), 1000);
                 s.setTcpNoDelay(true);
                 synchronized (this) {  // a new server has no time for the touches yet
+                    if (!running) break;
                     outgoing.clear();
                     touchTime = 0;
                     socket = s;
@@ -147,6 +162,7 @@ final class PanelLink {
                 // The pictures the GPU's host shows come as its buffers (DisplayLink), not here.
                 if (DisplayLink.LOADED) send(packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0));
                 listener.onConnection(this, true);
+                notified = true;
                 DataInputStream in = new DataInputStream(s.getInputStream());
                 while (running) {
                     in.readFully(header);
@@ -171,10 +187,10 @@ final class PanelLink {
                 // Not running yet, or gone: try again.
             } finally {
                 sensors.off();
-                if (socket != null) {
+                synchronized (this) {
                     socket = null;
-                    listener.onConnection(this, false);
                 }
+                if (notified) listener.onConnection(this, false);
             }
             try {
                 Thread.sleep(500);
