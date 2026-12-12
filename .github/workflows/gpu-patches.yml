@@ -9,26 +9,9 @@
 # not: they are cloned anew, which is also the check that a new clone works.
 name: GPU patches
 
+# Twinboot: not run automatically (this workflow is iDroid's own).
 on:
-  push:
-    branches: [main, 'ci/**']
-    paths:
-      - 'gpu/patches/**'
-      - 'gpu/sources.lock'
-      - 'gpu/env.sh'
-      - 'scripts/gpu-sources.sh'
-      - 'scripts/test-gpu-patches.sh'
-      - '.github/workflows/gpu-patches.yml'
-  pull_request:
-    paths:
-      - 'gpu/patches/**'
-      - 'gpu/sources.lock'
-      - 'gpu/env.sh'
-      - 'scripts/gpu-sources.sh'
-      - 'scripts/test-gpu-patches.sh'
-      - '.github/workflows/gpu-patches.yml'
   workflow_dispatch:
-
 concurrency:
   group: gpu-patches-${{ github.ref }}
   cancel-in-progress: true

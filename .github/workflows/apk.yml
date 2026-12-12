@@ -29,10 +29,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: xcode-27
-    timeout-minutes: 120
+    runs-on: macos-latest
+    timeout-minutes: 180
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       # The library takes the metallibs committed in reims-vgpu's working copy, as a Linux host
       # does, not ones this runner's Xcode compiles: its build script then watches nothing of
       # Xcode's, whose paths and times differ from runner to runner, and a kept target directory
@@ -45,9 +44,17 @@ jobs:
 
       - name: Toolchains
         run: |
-          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-          test -d "$ANDROID_HOME/ndk/29.0.14206865"
-          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          # Xcode 27 (the iOS 27 SDK builds the parts that run inside iOS): the newest installed.
+          XC=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XC" ]; then echo "::error::no Xcode 27 on this runner"; ls -d /Applications/Xcode*.app; exit 1; fi
+          echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
+          export DEVELOPER_DIR="$XC/Contents/Developer"
+          # Android SDK platform 36 and NDK 29, installed when the runner lacks them.
+          SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -1)
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar" || yes | "$SDKM" "platforms;android-36" >/dev/null
+          NDK=$(ls -d "$ANDROID_HOME"/ndk/29.* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$NDK" ]; then yes | "$SDKM" "ndk;29.0.14206865" >/dev/null; NDK="$ANDROID_HOME/ndk/29.0.14206865"; fi
+          echo "ANDROID_NDK=$NDK" >> "$GITHUB_ENV"
           xcrun --sdk iphoneos --show-sdk-version
 
       - uses: actions/setup-go@v7
@@ -156,8 +163,8 @@ jobs:
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
-          NAME=iDroid-${GITHUB_REF_NAME//\//-}
-          [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=iDroid-$(git rev-parse --short HEAD)
+          NAME=Twinboot-${GITHUB_REF_NAME//\//-}
+          [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=Twinboot-$(git rev-parse --short HEAD)
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
           (cd out && shasum -a 256 "$NAME.apk" | tee "$NAME.apk.sha256")
           echo "NAME=$NAME" >> "$GITHUB_ENV"
@@ -188,6 +195,6 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/*.apk --clobber
           else
-            gh release create "$TAG" out/*.apk --title "iDroid ${TAG#v}" --latest --generate-notes \
+            gh release create "$TAG" out/*.apk --title "Twinboot ${TAG#v}" --latest --generate-notes \
               --verify-tag
           fi
