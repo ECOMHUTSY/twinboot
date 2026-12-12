@@ -29,7 +29,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 180
     env:
       # The library takes the metallibs committed in reims-vgpu's working copy, as a Linux host
@@ -46,7 +46,8 @@ jobs:
         run: |
           # Xcode 27 (the iOS 27 SDK builds the parts that run inside iOS): the newest installed.
           XC=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$XC" ]; then echo "::error::no Xcode 27 on this runner"; ls -d /Applications/Xcode*.app; exit 1; fi
+          if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); echo "::warning::no Xcode 27 on this runner, using $XC"; fi
+          if [ -z "$XC" ]; then ls -d /Applications/Xcode*.app; exit 1; fi
           echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
           export DEVELOPER_DIR="$XC/Contents/Developer"
           # Android SDK platform 36 and NDK 29, installed when the runner lacks them.
