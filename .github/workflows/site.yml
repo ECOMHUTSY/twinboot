@@ -3,12 +3,9 @@
 # site/CNAME) is set in the repository's Pages settings.
 name: Site
 
+# Twinboot: not run automatically (this workflow is iDroid's own).
 on:
-  push:
-    branches: [main]
-    paths: ['site/**', '.github/workflows/site.yml']
   workflow_dispatch:
-
 permissions:
   contents: read
   pages: write

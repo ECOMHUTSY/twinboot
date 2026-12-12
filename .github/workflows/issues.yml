@@ -11,13 +11,9 @@
 # or /<repo>/files/), a .zip, or a gist.
 name: Issues
 
+# Twinboot: not run automatically (this workflow is iDroid's own).
 on:
-  issues:
-    types: [opened, edited]
-  schedule:
-    - cron: '17 * * * *'
   workflow_dispatch:
-
 permissions:
   issues: write
 

@@ -90,8 +90,19 @@ public final class MainActivity extends Activity {
     @Override
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
+        // As the Home app: Home pressed while iOS was already in front is iOS's Home button;
+        // Home pressed from another app only brings iOS back (it was resumed=false then).
+        if (intent != null && intent.hasCategory(android.content.Intent.CATEGORY_HOME)) {
+            if (resumed && panel != null && panel.showsIos()) {
+                link.key(PanelLink.USAGE_HOME, true);
+                link.key(PanelLink.USAGE_HOME, false);
+            }
+            return;
+        }
         Installer.handle(this, intent);
     }
+
+    private boolean resumed;
 
     /** A completed back with no left-edge gesture takes iOS Home, or leaves an empty panel. */
     private void backWithoutGesture() {
@@ -280,11 +291,13 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         applyImmersiveMode();
     }
 
     @Override
     protected void onPause() {
+        resumed = false;
         View decor = getWindow().peekDecorView();
         if (decor != null) decor.removeCallbacks(reapplyImmersive);
         super.onPause();

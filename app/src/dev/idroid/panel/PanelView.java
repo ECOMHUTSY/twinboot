@@ -607,6 +607,31 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     public void onRefreshRate(int hz) {
         requestedHz = hz;
         DisplayLink.frameRate(this, hz);
+        applyModeFor(touchActive() ? hz : Math.min(hz, IDLE_HZ));
+    }
+
+    /** Twinboot: the rate the screen falls back to when nothing is touched for IDLE_MS. */
+    private static final int IDLE_HZ = 60;
+    private static final long IDLE_MS = 2500;
+    private volatile long lastTouchAt;
+    private final Runnable idleDown = () -> {
+        if (!touchActive() && requestedHz > IDLE_HZ) applyModeFor(IDLE_HZ);
+    };
+
+    private boolean touchActive() { return SystemClock.uptimeMillis() - lastTouchAt < IDLE_MS; }
+
+    /** A touch: the full rate now, and the idle rate again IDLE_MS after the last one. */
+    private void touched() {
+        boolean wasIdle = !touchActive();
+        lastTouchAt = SystemClock.uptimeMillis();
+        if (wasIdle && requestedHz > IDLE_HZ) applyModeFor(requestedHz);
+        removeCallbacks(idleDown);
+        postDelayed(idleDown, IDLE_MS + 50);
+    }
+
+    /** Asks for the slowest screen mode fast enough for `hz`, of this resolution. */
+    private void applyModeFor(int hz) {
+        if (hz <= 0) return;
         post(() -> {
             Display display = getDisplay();
             if (display == null || !(getContext() instanceof Activity)) return;
@@ -849,6 +874,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        touched();
         noteEdge(e);  // before the pose: the edge is this screen's, not the turned panel's
         android.graphics.Matrix back = null;
         if (canPose()) {  // the GPU's layer lies flat, whatever the pose was when it came

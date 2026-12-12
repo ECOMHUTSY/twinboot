@@ -23,19 +23,9 @@
 # too), OPENAI_EFFORT, CODEX_MAX_REVIEWS_PER_SWEEP (5), REVIEW_BOT_LOGINS (github-actions[bot]).
 name: PR Review
 
+# Twinboot: not run automatically (this workflow is iDroid's own).
 on:
-  workflow_run:
-    workflows: [APK]
-    types: [requested]
-  schedule:
-    - cron: '23 * * * *'
   workflow_dispatch:
-    inputs:
-      pr_number:
-        description: 'Optional PR number to review immediately (also retries codex-review:error)'
-        required: false
-        type: string
-
 permissions: {}
 
 # Sweeps all look at every open pull request, so one running and one waiting are enough: a
