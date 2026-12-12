@@ -46,9 +46,10 @@ jobs:
         run: |
           # Xcode 27 (the iOS 27 SDK builds the parts that run inside iOS): the newest installed.
           XC=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); echo "::warning::no Xcode 27 on this runner, using $XC"; fi
+          HAVE27=1; if [ -z "$XC" ]; then HAVE27=0; XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); echo "::warning::no Xcode 27 on this runner, using $XC"; fi
           if [ -z "$XC" ]; then ls -d /Applications/Xcode*.app; exit 1; fi
           echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
+          echo "HAVE_XCODE27=$HAVE27" >> "$GITHUB_ENV"
           export DEVELOPER_DIR="$XC/Contents/Developer"
           # Android SDK platform 36 and NDK 29, installed when the runner lacks them.
           SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -1)
@@ -129,7 +130,25 @@ jobs:
 
       - name: ikernel
         run: scripts/build.sh
+      # Twinboot: the parts that run inside iOS need the iOS 27 SDK (Xcode 27). Until GitHub's
+      # runners carry it, they come from iDroid's official v0.5 release (GPL, same sources):
+      # the speaker's driver, the installer and DNS daemons, the camera provider and the Metal bundle.
+      - name: iOS parts from iDroid v0.5 (no Xcode 27 on the runner)
+        if: env.HAVE_XCODE27 != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.5 --repo tiann/iDroid --pattern 'iDroid-v0.5.apk' --dir "$RUNNER_TEMP"
+          X="$RUNNER_TEMP/up"; mkdir -p "$X" && unzip -q "$RUNNER_TEMP/iDroid-v0.5.apk" 'assets/*' -d "$X"
+          mkdir -p build/guest-audio build/guest-installer build/guest-dns build/camera build/gpu/bundle
+          cp -R "$X/assets/audio/iDroidAudio.driver" build/guest-audio/
+          cp "$X/assets/daemons/idroid-installd" build/guest-installer/
+          cp "$X/assets/daemons/idroid-dns" build/guest-dns/
+          cp "$X/assets/camera/ISP.mediacapture" build/camera/
+          cp -R "$X/assets/gpu/reims-graphics.bundle" build/gpu/bundle/
+          ls -R build/guest-audio build/guest-installer build/guest-dns build/camera | head -30
       - name: Camera provider, speaker driver, IPA installer and DNS bridge (iOS)
+        if: env.HAVE_XCODE27 == '1'
         run: |
           scripts/build-camera.sh
           scripts/build-audio.sh
@@ -137,7 +156,7 @@ jobs:
           scripts/build-dns.sh
       - name: GPU library, Metal bundle, host
         env:
-          BUNDLE: ${{ steps.bundle.outputs.cache-hit != 'true' && 'bundle' || '' }}
+          BUNDLE: ${{ steps.bundle.outputs.cache-hit != 'true' && env.HAVE_XCODE27 == '1' && 'bundle' || '' }}
         run: JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh lib $BUNDLE host
       - name: Turnip and libadrenotools (gpu-host --driver)
         if: steps.driver.outputs.cache-hit != 'true'
